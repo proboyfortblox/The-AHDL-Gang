@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The AHDL Gang</title>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+  <style>
+    :root {
+      --bg:#020617;--panel:#020617;--accent:#22c55e;--msg:#1e293b;--text:#f8fafc;
+    }
+    body{margin:0;font-family:Arial;background:linear-gradient(135deg,var(--bg),#0f172a);color:var(--text);height:100vh}
+    .login-screen{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;flex-direction:column;justify-content:center;align-items:center}
+    .chat-container{max-width:1000px;margin:auto;height:100vh;display:flex;flex-direction:column;background:var(--panel)}
+    .chat-header{background:var(--accent);padding:12px;font-size:1.3rem;font-weight:bold;display:flex;justify-content:space-between;align-items:center}
+    .chat-main{flex:1;display:flex}
+    .sidebar{width:220px;border-right:1px solid #1e293b;padding:8px}
+    .messages{flex:1;padding:12px;overflow-y:auto}
+    .message{background:var(--msg);padding:8px;border-radius:6px;margin-bottom:8px}
+    .username.owner{color:gold}.username.mod{color:#38bdf8}.username.member{color:var(--accent)}
+    .reactions span{cursor:pointer;margin-right:6px}
+    .chat-input{display:flex;border-top:1px solid #1e293b}
+    .chat-input input{flex:1;padding:10px;background:#020617;color:white;border:none}
+    .chat-input button{padding:10px 16px;background:var(--accent);border:none;font-weight:bold;cursor:pointer}
+    .admin-panel{position:fixed;right:10px;bottom:10px;background:#020617;border:1px solid #1e293b;padding:10px;display:none}
+    @media(max-width:700px){.sidebar{display:none}}
+  </style>
+</head>
+<body>
+
+<div class="login-screen" id="loginScreen">
+  <h2>Join The AHDL Gang</h2>
+  <button onclick="googleLogin()">Sign in with Google</button>
+</div>
+
+<div class="chat-container">
+  <div class="chat-header">
+    <div>💬 The AHDL Gang</div>
+    <button onclick="toggleAdmin()">⚙️</button>
+  </div>
+
+  <div class="chat-main">
+    <div class="sidebar">
+      <b>Users</b>
+      <div id="userList"></div>
+      <hr>
+      <b>DMs</b>
+      <div id="dmList"></div>
+    </div>
+    <div class="messages" id="messages"></div>
+  </div>
+
+  <div class="chat-input">
+    <input id="messageInput" placeholder="Type a message or /dm email msg" />
+    <button onclick="sendMessage()">Send</button>
+  </div>
+</div>
+
+<div class="admin-panel" id="adminPanel">
+  <h4>Admin Dashboard</h4>
+  <button onclick="setTheme('#22c55e')">Green</button>
+  <button onclick="setTheme('#a855f7')">Purple</button>
+  <button onclick="setTheme('#ef4444')">Red</button>
+</div>
+
+<script>
+  const firebaseConfig = {
+    apiKey:"YOUR_API_KEY",
+    authDomain:"YOUR_PROJECT.firebaseapp.com",
+    databaseURL:"https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+    projectId:"YOUR_PROJECT",
+    storageBucket:"YOUR_PROJECT.appspot.com",
+    messagingSenderId:"ID",
+    appId:"APP_ID"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const auth=firebase.auth();
+  const db=firebase.database();
+
+  // 👑 OWNERS (FIXED SYNTAX)
+  const OWNERS=["terrellallen@student.ocasd.org","sgarcia312416@gmail.com"];
+  const MODS=[];
+
+  let currentUser=null;
+
+  function roleOf(email){
+    if(OWNERS.includes(email))return'owner';
+    if(MODS.includes(email))return'mod';
+    return'member';
+  }
+
+  function googleLogin(){
+    const provider=new firebase.auth.GoogleAuthProvider();
+    auth.signInWithPopup(provider).catch(e=>alert(e.message));
+  }
+
+  auth.onAuthStateChanged(user=>{
+    if(!user)return;
+
+    db.ref('bans/'+user.email.replace(/\./g,'_')).once('value',snap=>{
+      if(snap.exists()){alert('You are banned');auth.signOut();return;}
+
+      db.ref('mutes/'+user.email.replace(/\./g,'_')).once('value',m=>{
+        const muteUntil=m.val();
+        if(muteUntil && Date.now()<muteUntil){alert('You are muted');}
+      });
+
+      currentUser={name:user.displayName,email:user.email,role:roleOf(user.email)};
+      document.getElementById('loginScreen').style.display='none';
+      db.ref('users/'+user.email.replace(/\./g,'_')).set(currentUser);
+      if(currentUser.role!=='member')document.getElementById('adminPanel').style.display='block';
+    });
+  });
+
+  function sendMessage(){
+    const input=document.getElementById('messageInput');
+    const text=input.value.trim();
+    if(!text)return;
+
+    // MUTE CHECK
+    db.ref('mutes/'+currentUser.email.replace(/\./g,'_')).once('value',m=>{
+      if(m.val() && Date.now()<m.val()){alert('You are muted');return;}
+
+      // COMMANDS
+      if(text.startsWith('/mute') && currentUser.role!=='member'){
+        const [_,email,time]=text.split(' ');
+        const ms=time==='1h'?3600000:time==='10m'?600000:999999999;
+        db.ref('mutes/'+email.replace(/\./g,'_')).set(Date.now()+ms);
+        input.value='';return;
+      }
+
+      if(text.startsWith('/ban') && currentUser.role!=='member'){
+        const email=text.split(' ')[1];
+        db.ref('bans/'+email.replace(/\./g,'_')).set(true);
+        input.value='';return;
+      }
+
+      if(text.startsWith('/dm')){
+        const [_,email,...msg]=text.split(' ');
+        db.ref('dms/'+email.replace(/\./g,'_')+'/'+Date.now()).set({from:currentUser.name,text:msg.join(' ')});
+        input.value='';return;
+      }
+
+      db.ref('messages').push({user:currentUser.name,role:currentUser.role,text,time:Date.now(),reactions:{}});
+      input.value='';
+    });
+  }
+
+  db.ref('messages').limitToLast(100).on('child_added',snap=>{
+    const d=snap.val();
+    const div=document.createElement('div');
+    const t=new Date(d.time).toLocaleTimeString();
+    const r=d.reactions||{};
+    div.className='message';
+    div.innerHTML=`<span class="username ${d.role}">${d.user}</span> <small>(${t})</small><br>${d.text}
+    <div class="reactions">
+      👍 ${r['👍']||0} <span onclick="react('${snap.key}','👍')">+</span>
+      😂 ${r['😂']||0} <span onclick="react('${snap.key}','😂')">+</span>
+      🔥 ${r['🔥']||0} <span onclick="react('${snap.key}','🔥')">+</span>
+    </div>`;
+    messages.appendChild(div);
+  });
+
+  function react(id,emoji){db.ref('messages/'+id+'/reactions/'+emoji).transaction(v=>(v||0)+1)}
+
+  db.ref('users').on('value',snap=>{
+    userList.innerHTML='';
+    snap.forEach(c=>{
+      const u=c.val();
+      const d=document.createElement('div');
+      d.textContent=u.name+' ('+u.role+')';
+      userList.appendChild(d);
+    });
+  });
+
+  function toggleAdmin(){adminPanel.style.display=adminPanel.style.display==='none'?'block':'none'}
+  function setTheme(c){document.documentElement.style.setProperty('--accent',c)}
+</script>
+</body>
+</html>
